@@ -31,8 +31,15 @@ import java.util.Locale
  */
 object PartyPhoto {
     private const val PREFIX = "drive:"
-    private const val AVATAR_PX = 512
-    private const val JPEG_QUALITY = 82
+
+    // ফুলস্ক্রিনে ঝাপসা না দেখাতে ছবি বড় রেজোলিউশনেই Drive-এ ওঠে (আগে 512px
+    // বর্গাকার ছিল বলে ফুলস্ক্রিনে নিম্নমানের দেখাত)। বড় পাশ ২০৪৮px, JPEG ৮৮ —
+    // সাধারণ ছবি ৩০০–৮০০KB থাকে, আপলোডে সমস্যা হয় না। আসপেক্ট রেশিও অপরিবর্তিত;
+    // তালিকার গোলে Coil নিজে crop করে, আর ছোট থাম্বনেইল আলাদা cache হয়।
+    private const val MAX_SIDE_PX = 2048
+    private const val JPEG_QUALITY = 88
+    private const val MAX_UPLOAD_BYTES = 2_500_000
+    private const val THUMB_PX = 256
 
     private const val TAG = "PartyPhoto"
 
@@ -51,14 +58,18 @@ object PartyPhoto {
         File(cacheDir(context), "$fileId.jpg")
 
     /**
-     * গ্যালারি/ক্যামেরার ছবি বর্গাকার center-crop + 512px compress করে Drive-এ তোলে।
-     * সফল হলে "drive:<fileId>" রেফারেন্স ফেরত দেয়; ব্যর্থ হলে ব্যতিক্রম ছোড়ে
-     * (কলার বাংলায় বার্তা দেখাবে — হিসাব সেভ এতে আটকায় না)।
+     * গ্যালারি/ক্যামেরার ছবি বড় রেজোলিউশনে (বড় পাশ ২০৪৮px, আসপেক্ট অপরিবর্তিত)
+     * Drive-এ তোলে — ফুলস্ক্রিনে পরিষ্কার দেখা যাবে। সফল হলে "drive:<fileId>"
+     * রেফারেন্স ফেরত দেয়; ব্যর্থ হলে ব্যতিক্রম ছোড়ে (কলার বাংলায় বার্তা দেখাবে —
+     * হিসাব সেভ এতে আটকায় না)।
      */
     suspend fun upload(context: Context, uri: Uri, partyName: String): String {
         val bytes = withContext(Dispatchers.IO) {
-            val img = MemoImage.compress(context.contentResolver, uri, context.cacheDir)
-            squareJpeg(img.bytes)
+            val img = MemoImage.compress(
+                context.contentResolver, uri, context.cacheDir,
+                maxSide = MAX_SIDE_PX, quality = JPEG_QUALITY
+            )
+            if (img.bytes.size <= MAX_UPLOAD_BYTES) img.bytes else shrinkJpeg(img.bytes)
         }
         return uploadBytes(context, bytes, partyName)
     }
@@ -67,8 +78,8 @@ object PartyPhoto {
     suspend fun migrateLegacy(context: Context, dataUrl: String, partyName: String): String {
         val base64 = dataUrl.substringAfter(",", "")
         val raw = Base64.decode(base64, Base64.DEFAULT)
-        val bytes = withContext(Dispatchers.IO) { squareJpeg(raw) }
-        return uploadBytes(context, bytes, partyName)
+        // পুরনো ছবি যেমন আছে তেমনই ওঠে — আবার compress করলে মান আরও কমত
+        return uploadBytes(context, raw, partyName)
     }
 
     private suspend fun uploadBytes(context: Context, bytes: ByteArray, partyName: String): String {
@@ -149,28 +160,68 @@ object PartyPhoto {
         runCatching { cacheFile(context, fileId).delete() }
     }
 
-    /** যেকোনো আকারের ছবিকে মাঝখান থেকে বর্গাকার কেটে 512px JPEG বানায়। */
-    private fun squareJpeg(raw: ByteArray): ByteArray {
+    /** অতিরিক্ত বড় JPEG-কে ১৬০০px/মান ৭৫-এ নামায় — আপলোড আটকানো ঠেকাতে। */
+    private fun shrinkJpeg(raw: ByteArray): ByteArray {
         val src = BitmapFactory.decodeByteArray(raw, 0, raw.size)
             ?: throw IllegalStateException("ছবিটি পড়া যায়নি; অন্য ছবি বেছে নিন")
         try {
-            val side = minOf(src.width, src.height)
-            val x = (src.width - side) / 2
-            val y = (src.height - side) / 2
-            var square = Bitmap.createBitmap(src, x, y, side, side)
-            if (side > AVATAR_PX) {
-                val scaled = Bitmap.createScaledBitmap(square, AVATAR_PX, AVATAR_PX, true)
-                if (scaled !== square) square.recycle()
-                square = scaled
-            }
+            val longSide = maxOf(src.width, src.height)
+            val scaled = if (longSide > 1600) {
+                val scale = 1600f / longSide
+                Bitmap.createScaledBitmap(
+                    src,
+                    (src.width * scale).toInt().coerceAtLeast(1),
+                    (src.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else src
             val out = ByteArrayOutputStream()
-            if (!square.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)) {
+            if (!scaled.compress(Bitmap.CompressFormat.JPEG, 75, out)) {
                 throw IllegalStateException("ছবিটি JPEG-এ রূপান্তর করা যায়নি")
             }
-            if (square !== src) square.recycle()
+            if (scaled !== src) scaled.recycle()
             return out.toByteArray()
         } finally {
             src.recycle()
+        }
+    }
+
+    /**
+     * তালিকার ছোট গোলের জন্য ২৫৬px থাম্বনেইল — বড় ছবি প্রতিটা সারিতে decode
+     * করলে তালিকা ধীর হতো। মূল ছবি cache-এ এলে থাম্বনেইল বানিয়ে রাখা হয়;
+     * ফুলস্ক্রিনে সবসময় মূল বড় ছবিটাই (resolveFile) যায়।
+     */
+    suspend fun resolveThumbFile(context: Context, photoUrl: String): File? {
+        if (!isDriveRef(photoUrl)) return null
+        val fileId = fileIdOf(photoUrl)
+        val thumb = File(cacheDir(context), "thumb_$fileId.jpg")
+        if (isValidImage(thumb)) return thumb
+        val full = resolveFile(context, photoUrl) ?: return null
+        return withContext(Dispatchers.IO) {
+            try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(full.absolutePath, bounds)
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= THUMB_PX) {
+                    sample *= 2
+                }
+                val bmp = BitmapFactory.decodeFile(
+                    full.absolutePath,
+                    BitmapFactory.Options().apply { inSampleSize = sample }
+                ) ?: return@withContext full
+                try {
+                    thumb.parentFile?.mkdirs()
+                    thumb.outputStream().use { out ->
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                    }
+                } finally {
+                    bmp.recycle()
+                }
+                if (isValidImage(thumb)) thumb else full
+            } catch (e: Exception) {
+                Log.w(TAG, "Party photo thumbnail failed; using full image", e)
+                full
+            }
         }
     }
 }

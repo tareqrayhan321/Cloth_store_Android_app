@@ -8,6 +8,17 @@ object MemoConfig {
     const val SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyL9gu_ZunP_ZwTXSDZBFQuFBY-SLkk2WDwCiKdBdDqR_awYBJ9mztqm9FLdytxY84q/exec"
     const val SCRIPT_KEY = "CHANGE_ME"
 
+    /**
+     * Firestore imran_store/config ডকে scriptUrl থাকলে সেটাই চলবে (ScriptUrlConfig
+     * অ্যাপ শুরুর সময় পড়ে এখানে বসায়) — Apps Script নতুন করে deploy হলে URL বদলায়,
+     * তখন নতুন APK ছাড়াই শুধু ওই ডকে নতুন URL বসালেই ছবি আবার চলবে।
+     */
+    @Volatile
+    var overrideUrl: String? = null
+
+    val effectiveUrl: String
+        get() = overrideUrl?.takeIf { it.startsWith("https://script.google.com/") } ?: SCRIPT_URL
+
     val isConfigured: Boolean
         get() = SCRIPT_URL.startsWith("https://script.google.com/") && SCRIPT_KEY != "CHANGE_ME"
 }

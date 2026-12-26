@@ -10,6 +10,7 @@ import com.imran.clothstore.access.ContactsVault
 import com.imran.clothstore.data.backup.BackupRepository
 import com.imran.clothstore.data.local.AppDatabase
 import com.imran.clothstore.data.local.LocalCacheRepository
+import com.imran.clothstore.data.memo.ScriptUrlConfig
 import com.imran.clothstore.data.sync.SyncStatus
 import com.imran.clothstore.data.sync.SyncWorker
 import com.imran.clothstore.ui.screens.notif.NotificationCenter
@@ -64,6 +65,8 @@ class ClothStoreApplication : Application() {
 
     /** Auth সম্পন্ন হলে listener এবং cold-start pull—দুটোই চালু করে। */
     private fun startAuthenticatedSync() {
+        // ছবির Apps Script URL Firestore config থেকে (বদলালে APK ছাড়াই ঠিক হয়)
+        ScriptUrlConfig.init(applicationContext)
         DeviceRegistry.register()
         AccessGate.verify()
         SyncWorker.schedulePeriodic(applicationContext)

@@ -25,7 +25,7 @@ object MemoImage {
     class Compressed(val bytes: ByteArray, val width: Int, val height: Int)
 
     @Throws(IOException::class)
-    fun compress(resolver: ContentResolver, uri: Uri, cacheDir: File): Compressed {
+    fun compress(resolver: ContentResolver, uri: Uri, cacheDir: File, maxSide: Int = MAX_SIDE, quality: Int = QUALITY): Compressed {
         if (!cacheDir.exists() && !cacheDir.mkdirs()) {
             throw IOException("অ্যাপের cache folder তৈরি করা যায়নি")
         }
@@ -45,8 +45,8 @@ object MemoImage {
             }
             try {
                 val longSide = maxOf(bitmap.width, bitmap.height)
-                if (longSide > MAX_SIDE) {
-                    val scale = MAX_SIDE.toFloat() / longSide
+                if (longSide > maxSide) {
+                    val scale = maxSide.toFloat() / longSide
                     val scaled = Bitmap.createScaledBitmap(
                         bitmap,
                         (bitmap.width * scale).roundToInt().coerceAtLeast(1),
@@ -58,7 +58,7 @@ object MemoImage {
                 }
 
                 val output = ByteArrayOutputStream()
-                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, QUALITY, output)) {
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)) {
                     throw IOException("ছবিটি JPEG-এ রূপান্তর করা যায়নি")
                 }
                 return Compressed(output.toByteArray(), bitmap.width, bitmap.height)
@@ -82,8 +82,8 @@ object MemoImage {
             val width = info.size.width
             val height = info.size.height
             val longSide = maxOf(width, height)
-            if (longSide > MAX_SIDE) {
-                val scale = MAX_SIDE.toFloat() / longSide
+            if (longSide > maxSide) {
+                val scale = maxSide.toFloat() / longSide
                 decoder.setTargetSize(
                     (width * scale).roundToInt().coerceAtLeast(1),
                     (height * scale).roundToInt().coerceAtLeast(1)

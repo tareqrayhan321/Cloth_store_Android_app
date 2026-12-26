@@ -49,7 +49,7 @@ class DriveProxy {
         body.put("key", MemoConfig.SCRIPT_KEY)
         val payload = body.toString().toByteArray(Charsets.UTF_8)
 
-        val first = open(MemoConfig.SCRIPT_URL, "POST")
+        val first = open(MemoConfig.effectiveUrl, "POST")
         var text: String
         try {
             first.doOutput = true
@@ -94,6 +94,9 @@ class DriveProxy {
 
     private fun readBody(conn: HttpURLConnection): String {
         val code = conn.responseCode
+        if (code == 404) throw RuntimeException(
+            "ছবির সার্ভার (Apps Script) বন্ধ/মুছে গেছে (HTTP 404) — আবার deploy করে নতুন URL বসাতে হবে"
+        )
         if (code !in 200..299) throw RuntimeException("সার্ভার ত্রুটি (HTTP $code)")
         return conn.inputStream.bufferedReader().use { it.readText() }
     }

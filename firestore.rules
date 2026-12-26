@@ -34,6 +34,13 @@ service cloud.firestore {
       allow read, write: if isValidUser();
     }
 
+    // ছবির Apps Script URL config: সাইন-ইন করা সবাই পড়তে পারবে (ছবি আপলোডে লাগে),
+    // লিখতে পারবে শুধু মালিক — deployment বদলালে এখানে নতুন scriptUrl বসালেই হয়।
+    match /imran_store/config {
+      allow read: if request.auth != null;
+      allow write: if isOwner();
+    }
+
     // বাকি সবকিছু: শুধু মালিক
     match /{document=**} {
       allow read, write: if isOwner();

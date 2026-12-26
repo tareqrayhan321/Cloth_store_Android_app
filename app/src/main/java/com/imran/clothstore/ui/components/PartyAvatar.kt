@@ -60,7 +60,7 @@ fun PartyAvatar(
 ) {
     var imageFailed by remember(photoUrl) { mutableStateOf(false) }
     var showFullscreen by remember(photoUrl) { mutableStateOf(false) }
-    val model = rememberPartyImageModel(photoUrl)
+    val model = rememberPartyImageModel(photoUrl, fullSize = false)
     val hasPhoto = photoUrl.isNotBlank()
 
     Box(
@@ -105,15 +105,19 @@ fun PartyAvatar(
     }
 }
 
-/** photoUrl থেকে Coil-এর মডেল — গোল ছবি ও ফুলস্ক্রিন দুটোতেই একই লোড পথ। */
+/**
+ * photoUrl থেকে Coil-এর মডেল। তালিকার গোলে ছোট থাম্বনেইল (তালিকা দ্রুত থাকে),
+ * ফুলস্ক্রিনে মূল বড় ছবি — Drive-এ ছবি এখন ২০৪৮px পর্যন্ত থাকে বলে পরিষ্কার দেখায়।
+ */
 @Composable
-private fun rememberPartyImageModel(photoUrl: String): Any? {
+private fun rememberPartyImageModel(photoUrl: String, fullSize: Boolean): Any? {
     val context = LocalContext.current
     var driveFile by remember(photoUrl) { mutableStateOf<File?>(null) }
 
     LaunchedEffect(photoUrl) {
         driveFile = if (PartyPhoto.isDriveRef(photoUrl)) {
-            PartyPhoto.resolveFile(context, photoUrl)
+            if (fullSize) PartyPhoto.resolveFile(context, photoUrl)
+            else PartyPhoto.resolveThumbFile(context, photoUrl)
         } else {
             null
         }
@@ -142,7 +146,7 @@ private fun rememberPartyImageModel(photoUrl: String): Any? {
  */
 @Composable
 private fun PartyPhotoFullscreen(photoUrl: String, name: String, onDismiss: () -> Unit) {
-    val model = rememberPartyImageModel(photoUrl)
+    val model = rememberPartyImageModel(photoUrl, fullSize = true)
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
