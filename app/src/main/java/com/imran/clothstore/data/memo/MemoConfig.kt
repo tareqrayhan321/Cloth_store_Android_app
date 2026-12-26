@@ -5,7 +5,7 @@ package com.imran.clothstore.data.memo
  * SCRIPT_KEY অবশ্যই Code.gs-এর SECRET-এর সাথে হুবহু এক হতে হবে।
  */
 object MemoConfig {
-    const val SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyL9gu_ZunP_ZwTXSDZBFQuFBY-SLkk2WDwCiKdBdDqR_awYBJ9mztqm9FLdytxY84q/exec"
+    const val SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzr9fMKKucKvlPRB7HrRu0QfXJyAuUHFSys3-RQqqJccdVhe7QiOJiNU-u8oJ3ixtBHMQ/exec"
     const val SCRIPT_KEY = "CHANGE_ME"
 
     /**
