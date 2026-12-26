@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- অ্যাপের ভেতরে আপডেট ডাউনলোড করে ইনস্টল (কুরআন অ্যাপের মতো) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- ছবি আপলোড (আইটেম #১১) — GetContent() কনট্র্যাক্ট Android 13+ এ system Photo Picker
          ব্যবহার করে যার জন্য এই পারমিশন লাগে না, কিন্তু API 32 এবং তার নিচে কিছু ডিভাইসের
          গ্যালারি অ্যাপে content resolver read এর জন্য এটা দরকার হতে পারে। -->

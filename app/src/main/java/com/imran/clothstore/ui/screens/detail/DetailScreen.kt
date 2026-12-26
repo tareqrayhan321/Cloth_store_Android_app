@@ -90,7 +90,7 @@ fun DetailScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             com.imran.clothstore.ui.components.PartyAvatar(
-                photoUrl = entry.photoUrl, name = entry.name, size = 64.dp
+                photoUrl = entry.photoUrl, name = entry.name, size = 64.dp, fullscreenOnTap = true
             )
             Column(
                 modifier = Modifier

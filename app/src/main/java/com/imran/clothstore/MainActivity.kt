@@ -9,10 +9,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -20,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +35,7 @@ import com.imran.clothstore.navigation.AppNavGraph
 import com.imran.clothstore.navigation.Routes
 import com.imran.clothstore.update.UpdateChecker
 import com.imran.clothstore.update.UpdateInfo
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
@@ -116,7 +120,7 @@ private fun AppRoot() {
     updateInfo?.let { info ->
         UpdateDialog(
             info = info,
-            onUpdate = {
+            onOpenLink = {
                 val target = info.apkUrl ?: info.releaseUrl
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
             },
@@ -129,30 +133,122 @@ private fun AppRoot() {
     }
 }
 
+private sealed class UpdateState {
+    data object Idle : UpdateState()
+    data class Downloading(val percent: Int) : UpdateState()
+    data class Failed(val message: String) : UpdateState()
+    data object NeedInstallPermission : UpdateState()
+    data object Installing : UpdateState()
+}
+
 @Composable
 private fun UpdateDialog(
     info: UpdateInfo,
-    onUpdate: () -> Unit,
+    onOpenLink: () -> Unit,
     onTelegram: () -> Unit
 ) {
     // বাধ্যতামূলক আপডেট (v1.1.5 থেকে, মালিকের নির্দেশ): "পরে করব" বোতাম নেই,
     // ডায়ালগ বাইরে চাপ দিয়ে বা ব্যাক বোতামেও বন্ধ হয় না — আপডেট না করা
     // পর্যন্ত ডায়ালগ থেকেই যাবে (আপডেটের পর নতুন ভার্সনে আর আসবে না)।
+    // v1.1.9 থেকে ডাউনলোড অ্যাপের ভেতরেই হয় (কুরআন অ্যাপের মতো) — অগ্রগতি
+    // দেখিয়ে শেষ হলে ইনস্টল পর্দা নিজে থেকে খোলে; লিংক-পথ fallback হিসেবে থাকে।
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var state by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
+    var downloadedApk by remember { mutableStateOf<java.io.File?>(null) }
+
+    fun startInstall() {
+        val apk = downloadedApk
+        if (apk == null) {
+            state = UpdateState.Failed("ডাউনলোড করা ফাইল পাওয়া যায়নি। আবার চেষ্টা করুন।")
+            return
+        }
+        if (!com.imran.clothstore.update.UpdateDownloader.canInstall(context)) {
+            state = UpdateState.NeedInstallPermission
+            return
+        }
+        state = UpdateState.Installing
+        com.imran.clothstore.update.UpdateDownloader.install(context, apk)
+    }
+
+    fun startDownload() {
+        val apkUrl = info.apkUrl
+        if (apkUrl.isNullOrBlank()) {
+            onOpenLink()
+            return
+        }
+        state = UpdateState.Downloading(0)
+        scope.launch {
+            when (val result = com.imran.clothstore.update.UpdateDownloader.download(
+                context, apkUrl, info.versionName
+            ) { percent -> state = UpdateState.Downloading(percent) }) {
+                is com.imran.clothstore.update.UpdateDownloader.Result.Success -> {
+                    downloadedApk = result.apkFile
+                    startInstall()
+                }
+                is com.imran.clothstore.update.UpdateDownloader.Result.Failure ->
+                    state = UpdateState.Failed(result.message)
+            }
+        }
+    }
+
     AlertDialog(
         onDismissRequest = { },
         title = { Text("নতুন আপডেট আছে") },
         text = {
             Column {
                 Text("ClothStore-এর নতুন ভার্সন ${info.versionName} এসেছে। এই আপডেটটা করা বাধ্যতামূলক — আপডেট না করলে অ্যাপ ব্যবহার করা যাবে না।")
+                when (val s = state) {
+                    is UpdateState.Downloading -> {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        LinearProgressIndicator(
+                            progress = { s.percent / 100f },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text("ডাউনলোড হচ্ছে… ${s.percent}%")
+                    }
+                    is UpdateState.Failed -> {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(s.message, color = MaterialTheme.colorScheme.error)
+                    }
+                    is UpdateState.NeedInstallPermission -> {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("ইনস্টল করতে এই অ্যাপকে \"অজানা অ্যাপ ইনস্টল\"-এর অনুমতি দিতে হবে। নিচের বাটনে চাপ দিয়ে সেটিংসে অনুমতি চালু করে ফিরে আসুন।")
+                    }
+                    is UpdateState.Installing -> {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("ডাউনলোড শেষ। ইনস্টল পর্দা খুলেছে — সেখানে \"ইনস্টল\" চাপুন। পর্দা না এলে নিচের বাটনে আবার চাপুন।")
+                    }
+                    is UpdateState.Idle -> Unit
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 TextButton(onClick = onTelegram) {
                     Text("Telegram থেকে APK নিন")
                 }
+                if (state is UpdateState.Failed) {
+                    TextButton(onClick = onOpenLink) {
+                        Text("লিংক থেকে ডাউনলোড করুন")
+                    }
+                }
             }
         },
         confirmButton = {
-            Button(onClick = onUpdate) {
-                Text("আপডেট করুন")
+            when (state) {
+                is UpdateState.Downloading ->
+                    Button(onClick = { }, enabled = false) { Text("ডাউনলোড হচ্ছে…") }
+                is UpdateState.NeedInstallPermission ->
+                    Button(onClick = {
+                        com.imran.clothstore.update.UpdateDownloader
+                            .openInstallPermissionSettings(context)
+                        state = UpdateState.Installing
+                    }) { Text("সেটিংসে যান") }
+                is UpdateState.Installing ->
+                    Button(onClick = { startInstall() }) { Text("ইনস্টল করুন") }
+                is UpdateState.Failed ->
+                    Button(onClick = { startDownload() }) { Text("আবার চেষ্টা করুন") }
+                is UpdateState.Idle ->
+                    Button(onClick = { startDownload() }) { Text("আপডেট করুন") }
             }
         }
     )

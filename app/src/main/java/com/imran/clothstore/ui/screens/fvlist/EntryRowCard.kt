@@ -67,7 +67,7 @@ fun EntryRowCard(
         Row(verticalAlignment = Alignment.Top) {
             // অ্যাভাটার — Drive-এর গোল ছবি, নাহলে নামের প্রথম অক্ষর রঙিন গোলে
             com.imran.clothstore.ui.components.PartyAvatar(
-                photoUrl = entry.photoUrl, name = entry.name, size = 52.dp
+                photoUrl = entry.photoUrl, name = entry.name, size = 52.dp, fullscreenOnTap = true
             )
 
             Column(
