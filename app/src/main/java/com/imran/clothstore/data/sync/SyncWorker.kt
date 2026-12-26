@@ -17,6 +17,8 @@ import com.imran.clothstore.data.backup.BackupPayload
 import com.imran.clothstore.data.backup.BackupRepository
 import com.imran.clothstore.data.backup.MobsCodec
 import com.imran.clothstore.access.ContactsVault
+import com.imran.clothstore.data.backup.BackupEntry
+import com.imran.clothstore.data.memo.PartyPhoto
 import com.imran.clothstore.data.local.AppDatabase
 import com.imran.clothstore.data.local.LocalCacheRepository
 import com.imran.clothstore.ui.screens.notif.NotificationCenter
@@ -115,13 +117,37 @@ class SyncWorker(
                 }
             }
 
+            // ── পার্টির ছবি মাইগ্রেশন: পুরনো base64 data URL Drive-এ তুলে রেফারেন্স বসানো ──
+            // ব্যর্থ হলে পুরনো ছবি যেমন আছে তেমনই থাকে (মোছা হয় না), বার্তা যায়,
+            // পরের সিঙ্কে আবার চেষ্টা হয়। হিসাবের সিঙ্ক এতে থামে না।
+            var photoMigration = false
+            var localPayloadMigrated = localPayload
+            var remotePayloadMigrated = remotePayload
+            try {
+                val (l, lc) = migrateLegacyPhotos(localPayload)
+                localPayloadMigrated = l
+                photoMigration = lc
+                val (r, rc) = migrateLegacyPhotos(remotePayload)
+                remotePayloadMigrated = r
+                photoMigration = photoMigration || rc
+                if (photoMigration) {
+                    NotificationCenter.push("success", "পার্টির পুরনো ছবি Drive-এ সরানো হয়েছে")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Legacy photo migration failed; keeping old photos", e)
+                NotificationCenter.push(
+                    "error",
+                    "পার্টির পুরনো ছবি Drive-এ সরানো যায়নি: ${e.message ?: "ইন্টারনেট দেখুন"} — ছবি আগের জায়গাতেই আছে"
+                )
+            }
+
             val localForMerge =
-                if (numbersAllowed) localPayload else MobsCodec.stripMobs(localPayload)
+                if (numbersAllowed) localPayloadMigrated else MobsCodec.stripMobs(localPayloadMigrated)
             val mergedRaw: BackupPayload = if (hasPending) {
-                SyncEngine.merge(local = localForMerge, remote = remotePayload)
+                SyncEngine.merge(local = localForMerge, remote = remotePayloadMigrated)
             } else {
                 // কোনো স্থানীয় পরিবর্তন পেন্ডিং নেই — শুধু remote-কে সত্য ধরে নেওয়া (সাধারণ pull)
-                remotePayload
+                remotePayloadMigrated
             }
             val merged: BackupPayload = if (numbersAllowed) {
                 MobsCodec.applyMobs(mergedRaw, mobs ?: emptyMap())
@@ -159,7 +185,7 @@ class SyncWorker(
                     return Result.retry()
                 }
                 notifySuccess()
-            } else if (migration) {
+            } else if (migration || photoMigration) {
                 // পেন্ডিং বদল না থাকলেও মাইগ্রেশনের পর backup ডক নাম্বারছাড়া করা বাধ্যতামূলক
                 try {
                     withTimeout(PUSH_TIMEOUT_MS) {
@@ -191,6 +217,40 @@ class SyncWorker(
             if (hasPending) notifyFailure(e)
             Result.retry()
         }
+    }
+
+    /**
+     * payload-এর সব তালিকায় base64 data URL ছবি Drive-এ তুলে "drive:<id>" বসায়।
+     * একই ছবি একবারই ওঠে। কোনো একটা ব্যর্থ হলে ব্যতিক্রম — কলার পুরো payload
+     * আগের মতো রেখে দেয়, তাই কোনো ছবি হারায় না।
+     */
+    private suspend fun migrateLegacyPhotos(
+        payload: BackupPayload
+    ): Pair<BackupPayload, Boolean> {
+        val cache = HashMap<String, String>()
+        var changed = false
+        suspend fun migrateList(list: List<BackupEntry>): List<BackupEntry> {
+            val out = ArrayList<BackupEntry>(list.size)
+            for (e in list) {
+                if (PartyPhoto.isLegacyDataUrl(e.photoUrl)) {
+                    val ref = cache[e.photoUrl] ?: PartyPhoto.migrateLegacy(
+                        applicationContext, e.photoUrl, e.name
+                    ).also { cache[e.photoUrl] = it }
+                    out.add(e.copy(photoUrl = ref))
+                    changed = true
+                } else {
+                    out.add(e)
+                }
+            }
+            return out
+        }
+        val migrated = payload.copy(
+            is_c1_list = migrateList(payload.is_c1_list),
+            is_c2_list = migrateList(payload.is_c2_list),
+            is_c3_list = migrateList(payload.is_c3_list),
+            is_c4_list = migrateList(payload.is_c4_list)
+        )
+        return migrated to changed
     }
 
     companion object {

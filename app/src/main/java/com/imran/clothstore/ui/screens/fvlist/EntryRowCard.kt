@@ -33,7 +33,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.imran.clothstore.data.model.Entry
 import com.imran.clothstore.ui.theme.AppColors
 import com.imran.clothstore.util.formatTaka
@@ -66,30 +65,10 @@ fun EntryRowCard(
             .padding(horizontal = 14.dp, vertical = 14.dp)
     ) {
         Row(verticalAlignment = Alignment.Top) {
-            // অ্যাভাটার — ছবি থাকলে দেখায়, নাহলে নামের প্রথম অক্ষর (গোলাকার-বর্গ)
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFFD9CCA6)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (entry.photoUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = entry.photoUrl,
-                        contentDescription = "${entry.name} এর ছবি",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp))
-                    )
-                } else {
-                    Text(
-                        text = entry.name.trim().take(2).ifEmpty { "?" },
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AppColors.TextPrimary
-                    )
-                }
-            }
+            // অ্যাভাটার — Drive-এর গোল ছবি, নাহলে নামের প্রথম অক্ষর রঙিন গোলে
+            com.imran.clothstore.ui.components.PartyAvatar(
+                photoUrl = entry.photoUrl, name = entry.name, size = 52.dp
+            )
 
             Column(
                 modifier = Modifier

@@ -15,6 +15,7 @@ data class Entry(
     val addr: String = "",
     /** মোবাইল নম্বর, +৮৮ প্রিফিক্সসহ (যেমন +8801XXXXXXXXX) */
     val mob: String = "",
+    /** পার্টির ছবির Drive রেফারেন্স "drive:<fileId>" (ছবি Drive-এ, দেখুন PartyPhoto); পুরনো base64 থাকলে সিঙ্কে মাইগ্রেশন হয় */
     val photoUrl: String = "",
     /** ম্যামো/চালান নম্বর */
     val memo: String = "",

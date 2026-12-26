@@ -39,7 +39,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import androidx.compose.material3.Icon
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -90,29 +89,9 @@ fun DetailScreen(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFD9CCA6)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (entry.photoUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = entry.photoUrl,
-                        contentDescription = "${entry.name} এর ছবি",
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                        modifier = Modifier.size(64.dp).clip(CircleShape)
-                    )
-                } else {
-                    Text(
-                        text = entry.name.trim().take(1).ifEmpty { "?" },
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AppColors.TextPrimary
-                    )
-                }
-            }
+            com.imran.clothstore.ui.components.PartyAvatar(
+                photoUrl = entry.photoUrl, name = entry.name, size = 64.dp
+            )
             Column(
                 modifier = Modifier
                     .weight(1f)

@@ -58,10 +58,14 @@ import androidx.compose.ui.window.DialogProperties
 import com.imran.clothstore.ui.components.AppDateField
 import com.imran.clothstore.ui.components.AppTextField
 import com.imran.clothstore.ui.theme.AppColors
-import coil.compose.AsyncImage
 import com.imran.clothstore.data.model.Entry
 import com.imran.clothstore.access.ContactsVault
-import com.imran.clothstore.util.PhotoUpload
+import com.imran.clothstore.data.memo.PartyPhoto
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.core.content.FileProvider
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -93,34 +97,43 @@ fun EntryFormDialog(
     var photoUrl by remember { mutableStateOf(existing?.photoUrl ?: "") }
     var photoStatus by remember { mutableStateOf("") }
     var photoUploading by remember { mutableStateOf(false) }
+    var photoMenuOpen by remember { mutableStateOf(false) }
+    // সেভ চাপলেই পুরনো Drive ছবি মুছবে — ফর্ম বাতিল করলে ছবি অক্ষত থাকে
+    var replacedPhotoUrl by remember { mutableStateOf("") }
+    var cameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
 
     val context = LocalContext.current
     val numbersAllowed by ContactsVault.allowed.collectAsState()
     val scope = rememberCoroutineScope()
 
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    // ছবি Drive-এ ওঠে (মেমোর একই ব্যবস্থা); photoUrl-এ থাকে শুধু "drive:<fileId>"।
+    // আপলোড ব্যর্থ হলে স্পষ্ট বার্তা, কিন্তু হিসাব সেভ আটকায় না।
+    fun uploadPhoto(uri: Uri) {
         photoUploading = true
-        photoStatus = "আপলোড হচ্ছে…"
+        photoStatus = "ছবি Drive-এ আপলোড হচ্ছে…"
         scope.launch {
-            // ওয়েব অ্যাপের epPhotoPick()-এর সমতুল্য: কম্প্রেস করে base64 dataURL বানানো,
-            // ভারী কাজ (bitmap decode/scale) IO ডিসপ্যাচারে
-            val result = withContext(Dispatchers.IO) {
-                PhotoUpload.compressToDataUrl(context.contentResolver, uri)
-            }
-            when (result) {
-                is PhotoUpload.Result.Success -> {
-                    photoUrl = result.dataUrl
-                    photoStatus = "ছবি যুক্ত হয়েছে ✓"
-                }
-                is PhotoUpload.Result.Error -> {
-                    photoStatus = "আপলোড ব্যর্থ — ${result.message}"
-                }
+            try {
+                val ref = PartyPhoto.upload(context, uri, name)
+                if (photoUrl.isNotBlank() && photoUrl != ref) replacedPhotoUrl = photoUrl
+                photoUrl = ref
+                photoStatus = "ছবি যুক্ত হয়েছে ✓"
+            } catch (e: Exception) {
+                photoStatus = "ছবি আপলোড ব্যর্থ — ${e.message ?: "ইন্টারনেট দেখে আবার চেষ্টা করুন"}"
             }
             photoUploading = false
         }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? -> if (uri != null) uploadPhoto(uri) }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { ok ->
+        val uri = cameraUri
+        cameraUri = null
+        if (ok && uri != null) uploadPhoto(uri)
     }
 
     val billLabel = if (isCustomerType) "পাওনা" else "বকেয়া"
@@ -146,30 +159,60 @@ fun EntryFormDialog(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(62.dp)
-                            .clip(CircleShape)
-                            .background(EfCircle)
-                            .clickable(enabled = !photoUploading) {
-                                photoPickerLauncher.launch("image/*")
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (photoUploading) {
-                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                        } else if (photoUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = photoUrl,
-                                contentDescription = "প্রোফাইল ছবি",
-                                modifier = Modifier.size(62.dp).clip(CircleShape)
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(62.dp)
+                                .clip(CircleShape)
+                                .background(EfCircle)
+                                .clickable(enabled = !photoUploading) { photoMenuOpen = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (photoUploading) {
+                                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                            } else if (photoUrl.isNotBlank()) {
+                                com.imran.clothstore.ui.components.PartyAvatar(
+                                    photoUrl = photoUrl, name = name, size = 62.dp
+                                )
+                            } else {
+                                Icon(Icons.Filled.CameraAlt, contentDescription = "ছবি যুক্ত করুন", tint = Color(0xFF4A4740), modifier = Modifier.size(28.dp))
+                            }
+                        }
+                        DropdownMenu(expanded = photoMenuOpen, onDismissRequest = { photoMenuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("গ্যালারি থেকে বাছাই") },
+                                onClick = { photoMenuOpen = false; photoPickerLauncher.launch("image/*") }
                             )
-                        } else {
-                            Icon(Icons.Filled.CameraAlt, contentDescription = "ছবি যুক্ত করুন", tint = Color(0xFF4A4740), modifier = Modifier.size(28.dp))
+                            DropdownMenuItem(
+                                text = { Text("ক্যামেরা দিয়ে তোলা") },
+                                onClick = {
+                                    photoMenuOpen = false
+                                    val dir = File(context.cacheDir, "memo_camera").apply { mkdirs() }
+                                    val f = File(dir, "party_${System.currentTimeMillis()}.jpg")
+                                    val uri = FileProvider.getUriForFile(
+                                        context, "${context.packageName}.fileprovider", f
+                                    )
+                                    cameraUri = uri
+                                    cameraLauncher.launch(uri)
+                                }
+                            )
+                            if (photoUrl.isNotBlank()) {
+                                DropdownMenuItem(
+                                    text = { Text("ছবি মুছে ফেলা") },
+                                    onClick = {
+                                        photoMenuOpen = false
+                                        replacedPhotoUrl = photoUrl
+                                        photoUrl = ""
+                                        photoStatus = "ছবি সরানো হয়েছে — সেভ করলে কার্যকর হবে"
+                                    }
+                                )
+                            }
                         }
                     }
                     Text(
-                        text = photoStatus.ifBlank { "ছবি যুক্ত করুন (ঐচ্ছিক)" },
+                        text = photoStatus.ifBlank {
+                            if (photoUrl.isNotBlank()) "ছবি বদলাতে ছবিতে চাপ দিন" else "ছবি যুক্ত করুন (ঐচ্ছিক)"
+                        },
                         fontSize = 14.sp,
                         color = AppColors.TextPrimary,
                         modifier = Modifier.padding(start = 14.dp)
@@ -235,7 +278,13 @@ fun EntryFormDialog(
                         Icon(Icons.Filled.Close, contentDescription = "বন্ধ করুন", tint = AppColors.TextPrimary)
                     }
                     Button(
+                        enabled = !photoUploading,
                         onClick = {
+                            // বদলানো/মোছা পুরনো Drive ছবি এখনই মোছা (সেভ নিশ্চিত হলো বলে)
+                            val old = replacedPhotoUrl
+                            if (old.isNotBlank() && old != photoUrl) {
+                                scope.launch { PartyPhoto.deleteQuietly(context, old) }
+                            }
                             onSave(
                                 name, addr, mob, memo,
                                 billOrBaki.toDoubleOrNull() ?: 0.0,
