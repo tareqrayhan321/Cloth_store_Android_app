@@ -39,9 +39,9 @@ object MemoImage {
             }
 
             var bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                decodeModern(source)
+                decodeModern(source, maxSide)
             } else {
-                decodeLegacy(source)
+                decodeLegacy(source, maxSide)
             }
             try {
                 val longSide = maxOf(bitmap.width, bitmap.height)
@@ -75,7 +75,7 @@ object MemoImage {
     }
 
     /** ImageDecoder automatically applies image orientation and handles modern formats on API 28+. */
-    private fun decodeModern(source: File): Bitmap {
+    private fun decodeModern(source: File, maxSide: Int): Bitmap {
         val imageSource = ImageDecoder.createSource(source)
         return ImageDecoder.decodeBitmap(imageSource) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -93,7 +93,7 @@ object MemoImage {
     }
 
     /** BitmapFactory fallback for API 24–27, with downsampling and JPEG EXIF rotation. */
-    private fun decodeLegacy(source: File): Bitmap {
+    private fun decodeLegacy(source: File, targetMaxSide: Int): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(source.absolutePath, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
@@ -102,7 +102,7 @@ object MemoImage {
 
         val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
         var sample = 1
-        while (maxSide / (sample * 2) >= MAX_SIDE) sample *= 2
+        while (maxSide / (sample * 2) >= targetMaxSide) sample *= 2
         var bitmap = BitmapFactory.decodeFile(
             source.absolutePath,
             BitmapFactory.Options().apply { inSampleSize = sample }
