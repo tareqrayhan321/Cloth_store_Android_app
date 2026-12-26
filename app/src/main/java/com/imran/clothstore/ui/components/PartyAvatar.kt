@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -24,11 +25,15 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.imran.clothstore.data.memo.PartyPhoto
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * পার্টির গোল ছবি। photoUrl তিন রকম হতে পারে:
  * - "drive:<fileId>" — Drive থেকে নামিয়ে ফোনে ক্যাশ করা ফাইল (অফলাইনেও চলে)
- * - পুরনো base64 data URL / http লিংক — সরাসরি Coil
+ * - পুরনো base64 data URL — নিজে decode করে বাইট হিসেবে Coil-কে দেওয়া হয়
+ *   (Coil 2.x data: URL পড়তে পারে না; সরাসরি দিলে error হয়ে ফাঁকা গোল দেখাত)
+ * - http লিংক — সরাসরি Coil
  * - ফাঁকা — নামের প্রথম অক্ষর, নাম অনুযায়ী স্থির রঙিন গোলে
  */
 @Composable
@@ -40,10 +45,20 @@ fun PartyAvatar(
 ) {
     val context = LocalContext.current
     var driveFile by remember(photoUrl) { mutableStateOf<File?>(null) }
+    var imageFailed by remember(photoUrl) { mutableStateOf(false) }
 
     LaunchedEffect(photoUrl) {
         driveFile = if (PartyPhoto.isDriveRef(photoUrl)) {
             PartyPhoto.resolveFile(context, photoUrl)
+        } else {
+            null
+        }
+    }
+
+    // পুরনো base64 ছবি মাইগ্রেশনের আগেও দেখা যাবে — বাইট decode করে দেওয়া হয়
+    val legacyBytes by produceState<ByteArray?>(null, photoUrl) {
+        value = if (PartyPhoto.isLegacyDataUrl(photoUrl)) {
+            withContext(Dispatchers.IO) { PartyPhoto.decodeLegacyBytes(photoUrl) }
         } else {
             null
         }
@@ -56,24 +71,27 @@ fun PartyAvatar(
             .background(avatarColor(name)),
         contentAlignment = Alignment.Center
     ) {
+        // অক্ষর সবসময় নিচে আঁকা থাকে — ছবি লোড হচ্ছে/ব্যর্থ যেকোনো অবস্থায়
+        // ফাঁকা রঙিন গোল নয়, অক্ষর দেখাবে; ছবি এলে ওপরে বসবে
+        Text(
+            text = name.trim().take(1).ifEmpty { "?" },
+            fontSize = (size.value * 0.38f).sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White
+        )
         val model: Any? = when {
             PartyPhoto.isDriveRef(photoUrl) -> driveFile
+            PartyPhoto.isLegacyDataUrl(photoUrl) -> legacyBytes
             photoUrl.isNotBlank() -> photoUrl
             else -> null
         }
-        if (model != null) {
+        if (model != null && !imageFailed) {
             AsyncImage(
                 model = model,
                 contentDescription = "${name} এর ছবি",
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(size).clip(CircleShape)
-            )
-        } else {
-            Text(
-                text = name.trim().take(1).ifEmpty { "?" },
-                fontSize = (size.value * 0.38f).sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
+                modifier = Modifier.size(size).clip(CircleShape),
+                onError = { imageFailed = true }
             )
         }
     }

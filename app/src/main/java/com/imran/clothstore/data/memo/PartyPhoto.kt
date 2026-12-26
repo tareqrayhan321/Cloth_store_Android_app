@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import android.util.Log
 import com.imran.clothstore.util.MemoImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
@@ -32,6 +33,8 @@ object PartyPhoto {
     private const val PREFIX = "drive:"
     private const val AVATAR_PX = 512
     private const val JPEG_QUALITY = 82
+
+    private const val TAG = "PartyPhoto"
 
     private val drive = DriveProxy()
     private val downloadGate = Semaphore(3)
@@ -84,22 +87,56 @@ object PartyPhoto {
     }
 
     /**
-     * দেখানোর ফাইল: ক্যাশে থাকলে সাথে সাথে, নাহলে Drive থেকে নামিয়ে ক্যাশ করে।
+     * পুরনো base64 data URL থেকে ছবির বাইট — মাইগ্রেশনের আগেও ছবি দেখানোর জন্য।
+     * Coil 2.x data: URL সরাসরি পড়তে পারে না, তাই বাইট decode করে দিতে হয়।
      * ব্যর্থ হলে null (কলার আদ্যক্ষর দেখাবে)।
+     */
+    fun decodeLegacyBytes(dataUrl: String): ByteArray? = try {
+        val base64 = dataUrl.substringAfter(",", "")
+        if (base64.isBlank()) null else Base64.decode(base64, Base64.DEFAULT)
+    } catch (e: Exception) {
+        Log.w(TAG, "Legacy party photo decode failed; showing initial", e)
+        null
+    }
+
+    /** ফাইলটা আসল ছবি কিনা — নষ্ট/আংশিক ক্যাশ যেন স্থায়ীভাবে আটকে না থাকে। */
+    private fun isValidImage(file: File): Boolean {
+        if (!file.exists() || file.length() <= 0) return false
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        return bounds.outWidth > 0 && bounds.outHeight > 0
+    }
+
+    /**
+     * দেখানোর ফাইল: ক্যাশে থাকলে সাথে সাথে, নাহলে Drive থেকে নামিয়ে ক্যাশ করে।
+     * ব্যর্থ হলে null (কলার আদ্যক্ষর দেখাবে), কারণ Log-এ থাকে, আর নষ্ট ক্যাশ
+     * মুছে ফেলা হয় যাতে পরেরবার আবার ডাউনলোডের চেষ্টা হয়।
      */
     suspend fun resolveFile(context: Context, photoUrl: String): File? {
         if (!isDriveRef(photoUrl)) return null
         val fileId = fileIdOf(photoUrl)
         val cached = cacheFile(context, fileId)
-        if (cached.exists() && cached.length() > 0) return cached
-        if (!MemoConfig.isConfigured) return null
+        if (isValidImage(cached)) return cached
+        if (cached.exists()) cached.delete()
+        if (!MemoConfig.isConfigured) {
+            Log.w(TAG, "Party photo download skipped: Drive setup missing")
+            return null
+        }
         return try {
             downloadGate.withPermit {
-                if (cached.exists() && cached.length() > 0) return@withPermit cached
+                if (isValidImage(cached)) return@withPermit cached
                 withContext(Dispatchers.IO) { drive.download(fileId, cached) }
-                cached
+                if (isValidImage(cached)) {
+                    cached
+                } else {
+                    // ছবি নয় এমন কিছু নেমেছে — ক্যাশে রেখে দিলে আর কখনো চেষ্টা হতো না
+                    cached.delete()
+                    Log.w(TAG, "Party photo download invalid; will retry next time")
+                    null
+                }
             }
         } catch (e: Exception) {
+            Log.w(TAG, "Party photo download failed; will retry next time", e)
             null
         }
     }
